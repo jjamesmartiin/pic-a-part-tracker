@@ -13,6 +13,9 @@ pkgs.mkShell {
 
   shellHook = ''
     echo "pic-a-part tracker dev environment"
-    python menu.py
+    if [ -t 0 ]; then
+      python menu.py
+      exit
+    fi
   '';
 }
