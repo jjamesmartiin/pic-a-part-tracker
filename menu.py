@@ -426,22 +426,28 @@ def show_alerts_manager(stdscr, tracker, client):
             if alerts:
                 show_message(stdscr, "Checking Alerts", "Checking all alerts for new vehicle arrivals...", status_type="info", wait_key=False)
                 notifier = DesktopNotifier()
-                results = check_all_alerts(tracker, notifier)
-                total_new = sum(len(v) for v in results.values())
-                status_msg = f"✓ Checked {len(alerts)} alert(s). Found {total_new} new vehicle(s)!"
-                status_timer = time.time() + 3.0
+                try:
+                    results = check_all_alerts(tracker, notifier)
+                    total_new = sum(len(v) for v in results.values())
+                    status_msg = f"✓ Checked {len(alerts)} alert(s). Found {total_new} new vehicle(s)!"
+                except Exception as e:
+                    status_msg = f"⚠️ Connection error checking alerts"
+                status_timer = time.time() + 4.0
         elif ch in (10, 13, curses.KEY_ENTER):
             if alerts:
                 alert = alerts[idx]
                 show_message(stdscr, "Checking Alert", f"Running check for '{alert.name}'...", status_type="info", wait_key=False)
                 notifier = DesktopNotifier()
-                new_vehicles, full_result = check_alert(alert, tracker, notifier)
-                show_results_table(
-                    stdscr,
-                    full_result.vehicles,
-                    subtitle=f"Alert '{alert.name}' ({len(new_vehicles)} new vehicles found)",
-                    query_info={"makes": alert.makes, "models": alert.models, "years": alert.years, "begin_date": alert.begin_date}
-                )
+                try:
+                    new_vehicles, full_result = check_alert(alert, tracker, notifier)
+                    show_results_table(
+                        stdscr,
+                        full_result.vehicles,
+                        subtitle=f"Alert '{alert.name}' ({len(new_vehicles)} new vehicles found)",
+                        query_info={"makes": alert.makes, "models": alert.models, "years": alert.years, "begin_date": alert.begin_date}
+                    )
+                except Exception as e:
+                    show_message(stdscr, "Connection Error", f"Failed to connect to Pic-A-Part server:\n{e}\n\nPlease check network connection and try again.")
         elif ch in (ord('n'), ord('N')):
             mfr_data = client.get_manufacturers()
             manufacturers = mfr_data.manufacturers
