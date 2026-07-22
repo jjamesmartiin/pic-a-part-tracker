@@ -1,5 +1,18 @@
+# Python Bytecode & Caches
 __pycache__/
 *.pyc
+*.pyo
+*.pyd
 .pytest_cache/
+.coverage
+htmlcov/
+
+# Virtual Environments
+.venv/
+venv/
+env/
+
+# Application Output & Logs
 results.jsonl
 photos/
+*.log
