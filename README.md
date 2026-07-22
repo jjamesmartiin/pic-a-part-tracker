@@ -25,6 +25,8 @@ An interactive Terminal User Interface (TUI) application and Python library for 
 
 The **Pic-A-Part Tracker** provides a full-screen TUI for salvage yard inventory tracking. It automates searching vehicle arrivals by Make, Model, Year Range, and Timeframe, persisting queries as background alerts, and serving vehicle photo galleries locally for high-resolution inspection.
 
+<img width="1541" height="646" alt="image" src="https://github.com/user-attachments/assets/a66d427f-e0ea-4d8e-a0ab-0c2d05d47e5c" />
+
 ---
 
 ## Key Features
