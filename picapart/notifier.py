@@ -67,3 +67,29 @@ class MultiNotifier(Notifier):
     def notify(self, result: SearchResult) -> None:
         for n in self.notifiers:
             n.notify(result)
+
+
+class DesktopNotifier(Notifier):
+    def __init__(self, title_prefix: str = "Pic-A-Part Alert"):
+        self.title_prefix = title_prefix
+
+    def notify(self, result: SearchResult) -> None:
+        import subprocess
+        if not result.vehicles:
+            return
+        
+        title = f"{self.title_prefix}: {len(result.vehicles)} New Vehicle(s) Found!"
+        body_lines = [
+            f"{v.year} {v.model} ({v.color}) - Row {v.row} @ {v.store}"
+            for v in result.vehicles[:5]
+        ]
+        if len(result.vehicles) > 5:
+            body_lines.append(f"...and {len(result.vehicles) - 5} more.")
+        
+        body = "\n".join(body_lines)
+        
+        try:
+            subprocess.run(["notify-send", title, body], check=False, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+

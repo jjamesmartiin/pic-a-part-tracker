@@ -9,7 +9,20 @@ import sys
 import time
 from pathlib import Path
 
-from picapart import PicAPartClient, Tracker, SearchQuery, StdoutNotifier
+from picapart import (
+    PicAPartClient,
+    Tracker,
+    SearchQuery,
+    StdoutNotifier,
+    DesktopNotifier,
+    add_alert,
+    edit_alert,
+    load_alerts,
+    delete_alert,
+    toggle_alert,
+    check_alert,
+    check_all_alerts,
+)
 from picapart.cli import (
     _init_colors,
     set_cursor,
@@ -73,7 +86,7 @@ def download_images(vehicles, out_dir: str = "photos"):
                 pass
 
 
-def show_results_table(stdscr, vehicles: list, subtitle: str = ""):
+def show_results_table(stdscr, vehicles: list, subtitle: str = "", query_info: dict | None = None):
     if not vehicles:
         show_message(stdscr, "Search Results", "No vehicles found matching your criteria.")
         return
@@ -93,7 +106,7 @@ def show_results_table(stdscr, vehicles: list, subtitle: str = ""):
             header_sub = f"{header_sub}  |  {status_msg}"
 
         draw_header(stdscr, "Search Results", header_sub)
-        draw_footer(stdscr, "↑/↓ Move | [s] Save JSONL | [o] Open Photos | [d] Download Images | Esc/q Back")
+        draw_footer(stdscr, "↑/↓ Move | [s] Save JSONL | [a] Create Alert | [o] Open Photos | [d] Download Images | Esc/q Back")
 
         start_row = 3
         col_format = "{:<6} {:<14} {:<6} {:<15} {:<10} {:<10} {:<12} {:<18}"
@@ -152,6 +165,21 @@ def show_results_table(stdscr, vehicles: list, subtitle: str = ""):
                     f.write(json.dumps({"year": v.year, "model": v.model, "stock": v.stock, "vin": v.vin, "store": v.store, "color": v.color}) + "\n")
             status_msg = f"✓ Saved {len(vehicles)} vehicle(s) to results.jsonl"
             status_timer = time.time() + 3.0
+        elif ch in (ord('a'), ord('A')):
+            seen = [v.vin for v in vehicles if v.vin] or [v.stock for v in vehicles if v.stock]
+            qi = query_info or {}
+            add_alert(
+                makes=qi.get("makes", ""),
+                models=qi.get("models", ""),
+                years=qi.get("years", ""),
+                begin_date=qi.get("begin_date", ""),
+                seen_vins=seen,
+            )
+            m_str = qi.get("makes", "")
+            md_str = qi.get("models", "")
+            label = f"{m_str} {md_str}".strip() or "Search"
+            status_msg = f"✓ Created alert for {label}"
+            status_timer = time.time() + 3.0
         elif ch in (ord('o'), ord('O')):
             open_images(vehicles)
             status_msg = "✓ Opening photos in browser"
@@ -189,7 +217,7 @@ def show_history_picker(stdscr) -> HistoryEntry | None:
             subtitle = f"{subtitle}  |  {status_msg}"
 
         draw_header(stdscr, "Recent Searches", subtitle)
-        draw_footer(stdscr, "↑/↓ Navigate | Enter Re-run Search | d Delete Entry | Esc/q Back")
+        draw_footer(stdscr, "↑/↓ Move | Enter Re-run | [a] Set Alert | [d] Delete Entry | Esc/q Back")
 
         start_row = 3
         visible_rows = max(1, max_y - start_row - 2)
@@ -234,6 +262,17 @@ def show_history_picker(stdscr) -> HistoryEntry | None:
         elif ch in (curses.KEY_DOWN, ord('j')):
             if idx < len(entries) - 1:
                 idx += 1
+        elif ch in (ord('a'), ord('A')):
+            entry = entries[idx]
+            add_alert(
+                makes=entry.makes,
+                models=entry.models,
+                years=entry.years,
+                begin_date=entry.begin_date,
+                part_name=entry.part_name,
+            )
+            status_msg = f"✓ Created alert for {entry.makes} {entry.models}".strip()
+            status_timer = time.time() + 3.0
         elif ch in (ord('d'), ord('D'), curses.KEY_DC):
             delete_entry(idx)
             status_msg = "✓ Deleted history entry"
@@ -244,6 +283,178 @@ def show_history_picker(stdscr) -> HistoryEntry | None:
             return entries[idx]
         elif ch in (27, ord('q'), ord('Q')):
             return None
+
+
+def show_alerts_manager(stdscr, tracker, client):
+    curses.curs_set(0)
+    idx = 0
+    scroll_top = 0
+    status_msg = ""
+    status_timer = 0.0
+
+    while True:
+        alerts = load_alerts()
+        if idx >= len(alerts):
+            idx = max(0, len(alerts) - 1)
+
+        stdscr.clear()
+        max_y, max_x = stdscr.getmaxyx()
+
+        subtitle = f"{len(alerts)} alert(s) configured"
+        if status_msg and time.time() < status_timer:
+            subtitle = f"{subtitle}  |  {status_msg}"
+
+        draw_header(stdscr, "Manage Alerts & Monitoring", subtitle)
+        draw_footer(stdscr, "↑/↓ Move | Enter Run Alert | [c] Check All | [e] Edit | [t] Toggle | [d] Delete | [n] New Alert | Esc/q Back")
+
+        start_row = 3
+        visible_rows = max(1, max_y - start_row - 2)
+
+        if not alerts:
+            attr = curses.color_pair(4) if curses.has_colors() else 0
+            safe_addstr(stdscr, start_row + 1, 4, "No active alerts configured. Press [n] to create a new search alert.", attr)
+        else:
+            if idx < scroll_top:
+                scroll_top = idx
+            elif idx >= scroll_top + visible_rows:
+                scroll_top = idx - visible_rows + 1
+            scroll_top = max(0, min(scroll_top, max(0, len(alerts) - visible_rows)))
+
+            for line_idx in range(visible_rows):
+                alert_idx = scroll_top + line_idx
+                if alert_idx >= len(alerts):
+                    break
+                alert = alerts[alert_idx]
+                y = start_row + line_idx
+
+                is_selected = (alert_idx == idx)
+                prefix = "▶ " if is_selected else "  "
+                display_text = f"{prefix}{alert_idx + 1:>2}) {alert.label}".ljust(max_x - 4)[: max_x - 4]
+
+                if is_selected:
+                    row_attr = curses.color_pair(2) if curses.has_colors() else curses.A_REVERSE
+                elif alert.enabled and curses.has_colors():
+                    row_attr = curses.color_pair(3)
+                else:
+                    row_attr = 0
+
+                safe_addstr(stdscr, y, 2, display_text, row_attr)
+
+        stdscr.refresh()
+        ch = stdscr.getch()
+
+        if ch in (curses.KEY_UP, ord('k')):
+            if idx > 0:
+                idx -= 1
+        elif ch in (curses.KEY_DOWN, ord('j')):
+            if idx < len(alerts) - 1:
+                idx += 1
+        elif ch in (ord('e'), ord('E')):
+            if alerts:
+                curr_alert = alerts[idx]
+                mfr_data = client.get_manufacturers()
+                manufacturers = mfr_data.manufacturers
+                models_data = mfr_data.models
+
+                default_mfr_idx = 0
+                if curr_alert.makes and curr_alert.makes in manufacturers:
+                    default_mfr_idx = manufacturers.index(curr_alert.makes)
+
+                make_idx = pick(manufacturers, prompt="Search manufacturer", default_idx=default_mfr_idx, stdscr=stdscr, title=f"Edit Alert — Select Manufacturer")
+                if make_idx is None:
+                    continue
+                make_name = manufacturers[make_idx]
+
+                models_list = [m[0] for m in models_data[make_idx]]
+                default_model_idx = 0
+                if curr_alert.models and curr_alert.models in models_list:
+                    default_model_idx = models_list.index(curr_alert.models)
+
+                model_idx = pick(models_list, prompt="Search model", default_idx=default_model_idx, stdscr=stdscr, title=f"Edit Alert — Select Model ({make_name})")
+                if model_idx is None:
+                    continue
+                model_name = models_list[model_idx]
+
+                years = get_available_years(client, make_name, model_name)
+                if years:
+                    years = pick_years(years, stdscr=stdscr, selected_years=curr_alert.years)
+                    if years is None:
+                        continue
+
+                begin_date = pick_time_frame(stdscr=stdscr, default_begin_date=curr_alert.begin_date)
+                if begin_date is None:
+                    continue
+
+                years_str = ",".join(str(y) for y in years) if years else ""
+                updated_alert = edit_alert(idx, makes=make_name, models=model_name, years=years_str, begin_date=begin_date)
+                if updated_alert:
+                    status_msg = f"✓ Updated Alert '{updated_alert.name}'"
+                    status_timer = time.time() + 3.0
+        elif ch in (ord('t'), ord('T')):
+            if alerts:
+                toggle_alert(idx)
+                status_msg = f"✓ Toggled alert '{alerts[idx].name}'"
+                status_timer = time.time() + 3.0
+        elif ch in (ord('d'), ord('D'), curses.KEY_DC):
+            if alerts:
+                deleted_name = alerts[idx].name
+                delete_alert(idx)
+                status_msg = f"✓ Deleted alert '{deleted_name}'"
+                status_timer = time.time() + 3.0
+                if idx >= len(alerts) - 1 and idx > 0:
+                    idx -= 1
+        elif ch in (ord('c'), ord('C')):
+            if alerts:
+                show_message(stdscr, "Checking Alerts", "Checking all alerts for new vehicle arrivals...", status_type="info", wait_key=False)
+                notifier = DesktopNotifier()
+                results = check_all_alerts(tracker, notifier)
+                total_new = sum(len(v) for v in results.values())
+                status_msg = f"✓ Checked {len(alerts)} alert(s). Found {total_new} new vehicle(s)!"
+                status_timer = time.time() + 3.0
+        elif ch in (10, 13, curses.KEY_ENTER):
+            if alerts:
+                alert = alerts[idx]
+                show_message(stdscr, "Checking Alert", f"Running check for '{alert.name}'...", status_type="info", wait_key=False)
+                notifier = DesktopNotifier()
+                new_vehicles, full_result = check_alert(alert, tracker, notifier)
+                show_results_table(
+                    stdscr,
+                    full_result.vehicles,
+                    subtitle=f"Alert '{alert.name}' ({len(new_vehicles)} new vehicles found)",
+                    query_info={"makes": alert.makes, "models": alert.models, "years": alert.years, "begin_date": alert.begin_date}
+                )
+        elif ch in (ord('n'), ord('N')):
+            mfr_data = client.get_manufacturers()
+            manufacturers = mfr_data.manufacturers
+            models_data = mfr_data.models
+
+            make_idx = pick(manufacturers, prompt="Search manufacturer", default_idx=0, stdscr=stdscr, title="Create Alert — Select Manufacturer")
+            if make_idx is None:
+                continue
+            make_name = manufacturers[make_idx]
+
+            models_list = [m[0] for m in models_data[make_idx]]
+            model_idx = pick(models_list, prompt="Search model", default_idx=0, stdscr=stdscr, title=f"Create Alert — Select Model ({make_name})")
+            if model_idx is None:
+                continue
+            model_name = models_list[model_idx]
+
+            years = get_available_years(client, make_name, model_name)
+            if years:
+                years = pick_years(years, stdscr=stdscr)
+                if years is None:
+                    continue
+
+            begin_date = pick_time_frame(stdscr=stdscr)
+            if begin_date is None:
+                continue
+
+            years_str = ",".join(str(y) for y in years) if years else ""
+            alert = add_alert(makes=make_name, models=model_name, years=years_str, begin_date=begin_date)
+            status_msg = f"✓ Created Alert for {make_name} {model_name}"
+            status_timer = time.time() + 3.0
+        elif ch in (27, ord('q'), ord('Q')):
+            break
 
 
 def main_curses(stdscr):
@@ -260,6 +471,7 @@ def main_curses(stdscr):
     main_menu_options = [
         "Search Vehicles (Inventory & Arrivals)",
         "Recent Searches",
+        "Manage Alerts & Monitoring",
         "Run Tests",
         "Exit"
     ]
@@ -269,12 +481,12 @@ def main_curses(stdscr):
     while True:
         idx = pick(main_menu_options, prompt="Select Option", default_idx=menu_idx, stdscr=stdscr, title="Main Menu")
 
-        if idx is None or idx == 3:  # Exit
+        if idx is None or idx == 4:  # Exit
             break
 
         menu_idx = idx
 
-        if idx == 2:  # Run Tests
+        if idx == 3:  # Run Tests
             curses.def_shell_mode()
             curses.endwin()
             print("\n" + "=" * 50)
@@ -284,6 +496,10 @@ def main_curses(stdscr):
             input("\nPress Enter to return to menu...")
             curses.reset_shell_mode()
             stdscr.refresh()
+            continue
+
+        if idx == 2:  # Manage Alerts & Monitoring
+            show_alerts_manager(stdscr, tracker, client)
             continue
 
         if idx == 1:  # Recent Searches
@@ -313,7 +529,8 @@ def main_curses(stdscr):
             show_results_table(
                 stdscr,
                 all_vehicles,
-                subtitle=f"{make_name} {model_name} ({year_str or 'All years'}) — {f'since {begin_date}' if begin_date else 'All inventory'}"
+                subtitle=f"{make_name} {model_name} ({year_str or 'All years'}) — {f'since {begin_date}' if begin_date else 'All inventory'}",
+                query_info={"makes": make_name, "models": model_name, "years": year_str, "begin_date": begin_date}
             )
             continue
 
@@ -353,17 +570,19 @@ def main_curses(stdscr):
                 r = tracker.search(q)
                 all_vehicles.extend(r.vehicles)
 
+            years_str = ",".join(str(y) for y in years) if years else ""
             add_entry(
                 makes=make_name,
                 models=model_name,
-                years=",".join(str(y) for y in years) if years else "",
+                years=years_str,
                 begin_date=begin_date,
             )
 
             show_results_table(
                 stdscr,
                 all_vehicles,
-                subtitle=f"{make_name} {model_name} ({','.join(str(y) for y in years) if years else 'All years'}) — {f'since {begin_date}' if begin_date else 'All inventory'}"
+                subtitle=f"{make_name} {model_name} ({years_str if years_str else 'All years'}) — {f'since {begin_date}' if begin_date else 'All inventory'}",
+                query_info={"makes": make_name, "models": model_name, "years": years_str, "begin_date": begin_date}
             )
             continue
 
@@ -380,3 +599,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

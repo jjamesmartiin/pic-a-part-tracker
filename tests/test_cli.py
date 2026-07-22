@@ -16,6 +16,13 @@ def test_pick_time_frame_today(mocker):
     assert res != ""
 
 
+def test_pick_time_frame_custom_default(mocker):
+    mocker.patch("picapart.cli.pick", return_value=6)
+    mocker.patch("picapart.cli.prompt_text", return_value="2026-05-15")
+    res = pick_time_frame(default_begin_date="2026-05-15")
+    assert res == "2026-05-15"
+
+
 def test_history_delete(tmp_path, mocker):
     hist_file = tmp_path / "history.json"
     mocker.patch("picapart.history.HISTORY_FILE", str(hist_file))
@@ -32,3 +39,4 @@ def test_history_delete(tmp_path, mocker):
     entries = load_history()
     assert len(entries) == 1
     assert entries[0].makes == "Honda"
+

@@ -241,7 +241,7 @@ def pick(items: list[str], prompt: str = "Search", default_idx: int = 0, stdscr=
         return _pick_fallback(items, prompt)
 
 
-def pick_time_frame(stdscr=None) -> Optional[str]:
+def pick_time_frame(stdscr=None, default_begin_date: str = "") -> Optional[str]:
     """
     Presents date/time range options with "Any time (All inventory)" at the VERY TOP as default.
     Returns begin_date string (YYYY-MM-DD) or "" for Any time.
@@ -256,7 +256,29 @@ def pick_time_frame(stdscr=None) -> Optional[str]:
         "Custom date (YYYY-MM-DD)..."
     ]
 
-    idx = pick(options, prompt="Select time range", default_idx=0, stdscr=stdscr, title="Select Vehicle Arrival Time Frame")
+    default_idx = 0
+    if default_begin_date:
+        now = datetime.datetime.now()
+        today = now.strftime("%Y-%m-%d")
+        d3 = (now - datetime.timedelta(days=3)).strftime("%Y-%m-%d")
+        d7 = (now - datetime.timedelta(days=7)).strftime("%Y-%m-%d")
+        d14 = (now - datetime.timedelta(days=14)).strftime("%Y-%m-%d")
+        d30 = (now - datetime.timedelta(days=30)).strftime("%Y-%m-%d")
+
+        if default_begin_date == today:
+            default_idx = 1
+        elif default_begin_date == d3:
+            default_idx = 2
+        elif default_begin_date == d7:
+            default_idx = 3
+        elif default_begin_date == d14:
+            default_idx = 4
+        elif default_begin_date == d30:
+            default_idx = 5
+        else:
+            default_idx = 6
+
+    idx = pick(options, prompt="Select time range", default_idx=default_idx, stdscr=stdscr, title="Select Vehicle Arrival Time Frame")
     if idx is None:
         return None
 
@@ -274,17 +296,25 @@ def pick_time_frame(stdscr=None) -> Optional[str]:
     elif idx == 5:
         return (now - datetime.timedelta(days=30)).strftime("%Y-%m-%d")
     elif idx == 6:
-        return prompt_text(stdscr, "Enter custom date (YYYY-MM-DD)", default=now.strftime("%Y-%m-%d"))
+        return prompt_text(stdscr, "Enter custom date (YYYY-MM-DD)", default=default_begin_date or now.strftime("%Y-%m-%d"))
     return ""
 
 
-def _pick_years_curses(stdscr, items: list[int]) -> Optional[list[int]]:
+def _pick_years_curses(stdscr, items: list[int], selected_years: list[int] | str | None = None) -> Optional[list[int]]:
     if not items:
         return []
 
     set_cursor(0)
     items_str = [str(y) for y in items]
-    selected = [False] * len(items)
+    
+    sel_set = set()
+    if selected_years:
+        if isinstance(selected_years, str):
+            sel_set = {int(y) for y in selected_years.split(",") if y.strip().isdigit()}
+        else:
+            sel_set = set(selected_years)
+
+    selected = [y in sel_set for y in items]
     idx = 0
     scroll_top = 0
 
@@ -365,14 +395,14 @@ def _pick_years_curses(stdscr, items: list[int]) -> Optional[list[int]]:
             return None
 
 
-def pick_years(items: list[int], stdscr=None) -> Optional[list[int]]:
+def pick_years(items: list[int], stdscr=None, selected_years: list[int] | str | None = None) -> Optional[list[int]]:
     if not items:
         return []
     if stdscr is not None:
-        return _pick_years_curses(stdscr, items)
+        return _pick_years_curses(stdscr, items, selected_years=selected_years)
     elif sys.stdin.isatty():
         try:
-            return curses.wrapper(lambda scr: (_init_colors(), _pick_years_curses(scr, items))[1])
+            return curses.wrapper(lambda scr: (_init_colors(), _pick_years_curses(scr, items, selected_years=selected_years))[1])
         except Exception:
             return items
     else:
