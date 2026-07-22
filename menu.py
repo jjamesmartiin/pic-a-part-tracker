@@ -154,18 +154,14 @@ def show_results_table(stdscr, vehicles: list, subtitle: str = "", query_info: d
         ch = stdscr.getch()
 
         if ch in (curses.KEY_UP, ord('k')):
-            stop_image_server()
             if idx > 0:
                 idx -= 1
         elif ch in (curses.KEY_DOWN, ord('j')):
-            stop_image_server()
             if idx < len(vehicles) - 1:
                 idx += 1
         elif ch in (curses.KEY_PPAGE, 21):
-            stop_image_server()
             idx = max(0, idx - visible_rows)
         elif ch in (curses.KEY_NPAGE, 4):
-            stop_image_server()
             idx = min(len(vehicles) - 1, idx + visible_rows)
         elif ch in (ord('s'), ord('S')):
             with open("results.jsonl", "a") as f:
@@ -196,15 +192,14 @@ def show_results_table(stdscr, vehicles: list, subtitle: str = "", query_info: d
             popup_lines = [
                 f"Vehicle: {v.year} {v.model} (Stock #{v.stock}, Row {v.row})",
                 "",
-                "Web server started! View gallery at:",
+                "Web gallery running! View photos in browser at:",
                 url,
                 "",
-                "Press any key to close (closing tab also stops server)"
+                "Press any key to close this dialog"
             ]
-            show_popup_dialog(stdscr, "Web Server Started", popup_lines, check_server_running=is_image_server_running)
-            stop_image_server()
-            status_msg = f"✓ Image server stopped for {v.year} {v.model}"
-            status_timer = time.time() + 2.0
+            show_popup_dialog(stdscr, "Web Server Running", popup_lines, check_server_running=is_image_server_running)
+            status_msg = f"✓ Web gallery active at http://127.0.0.1:{port}"
+            status_timer = time.time() + 4.0
         elif ch in (ord('d'), ord('D')):
             show_message(stdscr, "Downloading Images", "Downloading photos... Please wait...", status_type="info", wait_key=False)
             download_images(vehicles)

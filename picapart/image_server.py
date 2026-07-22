@@ -1,6 +1,5 @@
 import http.server
 import json
-import socketserver
 import threading
 import time
 import webbrowser
@@ -17,63 +16,69 @@ class ImageServerHandler(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        if self.path in ('/heartbeat', '/ping'):
-            if self.server_instance:
-                self.server_instance.record_heartbeat()
-            self.send_response(200)
-            self.send_header('Content-Type', 'text/plain')
-            self.send_header('Cache-Control', 'no-cache')
+        try:
+            if self.path in ('/heartbeat', '/ping'):
+                if self.server_instance:
+                    self.server_instance.record_heartbeat()
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/plain')
+                self.send_header('Cache-Control', 'no-cache')
+                self.end_headers()
+                self.wfile.write(b'OK')
+                return
+
+            if self.path == '/close':
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/plain')
+                self.end_headers()
+                self.wfile.write(b'BYE')
+                if self.server_instance:
+                    threading.Thread(target=self.server_instance.stop, daemon=True).start()
+                return
+
+            if self.path == '/' or self.path.startswith('/?'):
+                idx = self.server_instance.selected_idx if self.server_instance else 0
+                if 'idx=' in self.path:
+                    try:
+                        query_part = self.path.split('?', 1)[1]
+                        for param in query_part.split('&'):
+                            if param.startswith('idx='):
+                                idx = int(param.split('=')[1])
+                    except Exception:
+                        pass
+
+                html = self.server_instance.render_html(idx) if self.server_instance else "<h1>No content</h1>"
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html; charset=utf-8')
+                self.send_header('Cache-Control', 'no-cache')
+                self.end_headers()
+                self.wfile.write(html.encode('utf-8'))
+                return
+
+            self.send_response(404)
             self.end_headers()
-            self.wfile.write(b'OK')
-            return
-
-        if self.path == '/close':
-            self.send_response(200)
-            self.send_header('Content-Type', 'text/plain')
-            self.end_headers()
-            self.wfile.write(b'BYE')
-            if self.server_instance:
-                threading.Thread(target=self.server_instance.stop).start()
-            return
-
-        if self.path == '/' or self.path.startswith('/?'):
-            # Parse vehicle index from query param if passed e.g. /?idx=2
-            idx = self.server_instance.selected_idx if self.server_instance else 0
-            if 'idx=' in self.path:
-                try:
-                    query_part = self.path.split('?', 1)[1]
-                    for param in query_part.split('&'):
-                        if param.startswith('idx='):
-                            idx = int(param.split('=')[1])
-                except Exception:
-                    pass
-
-            html = self.server_instance.render_html(idx) if self.server_instance else "<h1>No content</h1>"
-            self.send_response(200)
-            self.send_header('Content-Type', 'text/html; charset=utf-8')
-            self.end_headers()
-            self.wfile.write(html.encode('utf-8'))
-            return
-
-        self.send_response(404)
-        self.end_headers()
+        except Exception:
+            pass
 
     def do_POST(self):
-        if self.path == '/close':
-            self.send_response(200)
+        try:
+            if self.path == '/close':
+                self.send_response(200)
+                self.end_headers()
+                if self.server_instance:
+                    threading.Thread(target=self.server_instance.stop, daemon=True).start()
+                return
+            self.send_response(404)
             self.end_headers()
-            if self.server_instance:
-                threading.Thread(target=self.server_instance.stop).start()
-            return
-        self.send_response(404)
-        self.end_headers()
+        except Exception:
+            pass
 
 
 class ImageServer:
     def __init__(self, vehicles: List[Vehicle], selected_idx: int = 0):
         self.vehicles = vehicles
         self.selected_idx = max(0, min(selected_idx, len(vehicles) - 1)) if vehicles else 0
-        self.httpd: Optional[socketserver.TCPServer] = None
+        self.httpd: Optional[http.server.ThreadingHTTPServer] = None
         self.thread: Optional[threading.Thread] = None
         self.port: int = 0
         self.last_heartbeat: float = time.time()
@@ -85,8 +90,8 @@ class ImageServer:
 
     def start(self) -> int:
         handler = type("ConfiguredHandler", (ImageServerHandler,), {"server_instance": self})
-        # Bind to port 0 for OS to assign an available free port
-        self.httpd = socketserver.TCPServer(("127.0.0.1", 0), handler)
+        # Use ThreadingHTTPServer for concurrent, non-blocking requests
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.port = self.httpd.server_address[1]
         self.running = True
         self.last_heartbeat = time.time()
@@ -102,10 +107,10 @@ class ImageServer:
         return self.port
 
     def _watch_heartbeat(self):
-        time.sleep(5.0)  # Grace period for page load and initial heartbeat
+        time.sleep(10.0)  # Initial grace period for page load and asset fetching
         while self.running:
-            time.sleep(1.0)
-            if self.running and (time.time() - self.last_heartbeat > 4.5):
+            time.sleep(2.0)
+            if self.running and (time.time() - self.last_heartbeat > 15.0):
                 self.stop()
                 break
 
@@ -130,7 +135,6 @@ class ImageServer:
 
         views = [("Back View", "back"), ("Left View", "left"), ("Right View", "right")]
 
-        # Generate HTML cards for active vehicle
         image_cards_html = ""
         for title, view in views:
             url = f"https://nvpap.com/photos/{v.stock}_{view}.JPG"
@@ -146,7 +150,6 @@ class ImageServer:
             </div>
             """
 
-        # Generate list items for switching vehicles in sidebar/header if multiple vehicles exist
         sidebar_items_html = ""
         for i, veh in enumerate(self.vehicles):
             active_cls = " active" if i == active_idx else ""
@@ -386,25 +389,15 @@ class ImageServer:
     </div>
 
     <footer>
-        Right-click any image to open, copy, or save in high resolution. This server will shut down when you close this tab or move your selection in the app.
+        Right-click any image to open in full resolution, copy, or save.
     </footer>
 
     <script>
-        // Heartbeat mechanism to detect tab state
-        let heartbeatTimer = setInterval(async () => {{
+        setInterval(async () => {{
             try {{
-                let res = await fetch('/heartbeat');
-                if (!res.ok) window.close();
-            }} catch(e) {{
-                // Server shut down, close window if supported
-                window.close();
-            }}
-        }}, 1500);
-
-        // Tell server to close immediately on tab close / unload
-        window.addEventListener('beforeunload', () => {{
-            navigator.sendBeacon('/close');
-        }});
+                await fetch('/heartbeat');
+            }} catch(e) {{}}
+        }}, 2000);
     </script>
 </body>
 </html>"""
@@ -418,9 +411,14 @@ _SERVER_LOCK = threading.Lock()
 def start_image_server(vehicles: List[Vehicle], selected_idx: int = 0) -> int:
     global _ACTIVE_SERVER
     with _SERVER_LOCK:
-        if _ACTIVE_SERVER is not None:
-            _ACTIVE_SERVER.stop()
-            _ACTIVE_SERVER = None
+        if _ACTIVE_SERVER is not None and _ACTIVE_SERVER.running:
+            _ACTIVE_SERVER.vehicles = vehicles
+            _ACTIVE_SERVER.selected_idx = max(0, min(selected_idx, len(vehicles) - 1)) if vehicles else 0
+            _ACTIVE_SERVER.record_heartbeat()
+            url = f"http://127.0.0.1:{_ACTIVE_SERVER.port}/?idx={_ACTIVE_SERVER.selected_idx}"
+            webbrowser.open(url)
+            return _ACTIVE_SERVER.port
+
         server = ImageServer(vehicles, selected_idx=selected_idx)
         port = server.start()
         _ACTIVE_SERVER = server
