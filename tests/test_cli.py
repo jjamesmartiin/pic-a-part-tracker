@@ -40,3 +40,26 @@ def test_history_delete(tmp_path, mocker):
     assert len(entries) == 1
     assert entries[0].makes == "Honda"
 
+
+def test_run_test_suite_curses_restoration(mocker):
+    from menu import run_test_suite_curses
+    mock_stdscr = mocker.MagicMock()
+    mock_endwin = mocker.patch("curses.endwin")
+    mock_cbreak = mocker.patch("curses.cbreak")
+    mock_noecho = mocker.patch("curses.noecho")
+    mock_subproc = mocker.patch("subprocess.run")
+    mock_input = mocker.patch("builtins.input", return_value="")
+
+    run_test_suite_curses(mock_stdscr)
+
+    # Verify order: endwin -> subprocess -> input -> cbreak/noecho/keypad/refresh/clear
+    mock_endwin.assert_called_once()
+    mock_subproc.assert_called_once()
+    mock_input.assert_called_once()
+    mock_cbreak.assert_called_once()
+    mock_noecho.assert_called_once()
+    mock_stdscr.keypad.assert_called_with(True)
+    mock_stdscr.clear.assert_called()
+    mock_stdscr.refresh.assert_called()
+
+

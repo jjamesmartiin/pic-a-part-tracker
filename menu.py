@@ -482,6 +482,36 @@ def show_alerts_manager(stdscr, tracker, client):
             break
 
 
+def run_test_suite_curses(stdscr):
+    try:
+        curses.endwin()
+        print("\n" + "=" * 60)
+        print("  Running pytest suite ...")
+        print("=" * 60 + "\n")
+        try:
+            subprocess.run([sys.executable, "-m", "pytest", "tests/", "-v"], env={**os.environ, "PYTHONPATH": "."})
+        except Exception as e:
+            print(f"Error running tests: {e}")
+
+        print("\n" + "-" * 60)
+        input("Press Enter to return to main menu...")
+    finally:
+        try:
+            curses.cbreak()
+            curses.noecho()
+            if hasattr(stdscr, "keypad"):
+                stdscr.keypad(True)
+            set_cursor(0)
+            _init_colors()
+        except Exception:
+            pass
+        try:
+            stdscr.clear()
+            stdscr.refresh()
+        except Exception:
+            pass
+
+
 def main_curses(stdscr):
     _init_colors()
 
@@ -512,15 +542,7 @@ def main_curses(stdscr):
         menu_idx = idx
 
         if idx == 3:  # Run Tests
-            curses.def_shell_mode()
-            curses.endwin()
-            print("\n" + "=" * 50)
-            print("  Running pytest suite ...")
-            print("=" * 50 + "\n")
-            subprocess.run(["python", "-m", "pytest", "tests/", "-v"], env={**os.environ, "PYTHONPATH": "."})
-            input("\nPress Enter to return to menu...")
-            curses.reset_shell_mode()
-            stdscr.refresh()
+            run_test_suite_curses(stdscr)
             continue
 
         if idx == 2:  # Manage Alerts & Monitoring
