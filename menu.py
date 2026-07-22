@@ -22,6 +22,8 @@ from picapart import (
     toggle_alert,
     check_alert,
     check_all_alerts,
+    start_image_server,
+    stop_image_server,
 )
 from picapart.cli import (
     _init_colors,
@@ -150,14 +152,18 @@ def show_results_table(stdscr, vehicles: list, subtitle: str = "", query_info: d
         ch = stdscr.getch()
 
         if ch in (curses.KEY_UP, ord('k')):
+            stop_image_server()
             if idx > 0:
                 idx -= 1
         elif ch in (curses.KEY_DOWN, ord('j')):
+            stop_image_server()
             if idx < len(vehicles) - 1:
                 idx += 1
         elif ch in (curses.KEY_PPAGE, 21):
+            stop_image_server()
             idx = max(0, idx - visible_rows)
         elif ch in (curses.KEY_NPAGE, 4):
+            stop_image_server()
             idx = min(len(vehicles) - 1, idx + visible_rows)
         elif ch in (ord('s'), ord('S')):
             with open("results.jsonl", "a") as f:
@@ -181,16 +187,20 @@ def show_results_table(stdscr, vehicles: list, subtitle: str = "", query_info: d
             status_msg = f"✓ Created alert for {label}"
             status_timer = time.time() + 3.0
         elif ch in (ord('o'), ord('O')):
-            open_images(vehicles)
-            status_msg = "✓ Opening photos in browser"
-            status_timer = time.time() + 3.0
+            port = start_image_server(vehicles, selected_idx=idx)
+            v = vehicles[idx]
+            status_msg = f"✓ HTML server started at http://127.0.0.1:{port} for {v.year} {v.model}"
+            status_timer = time.time() + 5.0
         elif ch in (ord('d'), ord('D')):
             show_message(stdscr, "Downloading Images", "Downloading photos... Please wait...", status_type="info", wait_key=False)
             download_images(vehicles)
             status_msg = "✓ Saved photos to photos/ directory"
             status_timer = time.time() + 3.0
         elif ch in (27, ord('q'), ord('Q'), 10, 13, curses.KEY_ENTER):
+            stop_image_server()
             break
+
+    stop_image_server()
 
 
 def show_history_picker(stdscr) -> HistoryEntry | None:

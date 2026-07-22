@@ -14,6 +14,7 @@ from .alerts import (
     check_alert,
     check_all_alerts,
 )
+from .image_server import start_image_server, stop_image_server, is_image_server_running
 
 __all__ = [
     "PicAPartClient",
@@ -35,5 +36,8 @@ __all__ = [
     "toggle_alert",
     "check_alert",
     "check_all_alerts",
+    "start_image_server",
+    "stop_image_server",
+    "is_image_server_running",
 ]
 
