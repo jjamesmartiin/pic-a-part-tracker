@@ -24,6 +24,7 @@ from picapart import (
     check_all_alerts,
     start_image_server,
     stop_image_server,
+    is_image_server_running,
 )
 from picapart.cli import (
     _init_colors,
@@ -32,6 +33,7 @@ from picapart.cli import (
     draw_header,
     draw_footer,
     show_message,
+    show_popup_dialog,
     prompt_text,
     pick,
     pick_years,
@@ -189,8 +191,20 @@ def show_results_table(stdscr, vehicles: list, subtitle: str = "", query_info: d
         elif ch in (ord('o'), ord('O')):
             port = start_image_server(vehicles, selected_idx=idx)
             v = vehicles[idx]
-            status_msg = f"✓ HTML server started at http://127.0.0.1:{port} for {v.year} {v.model}"
-            status_timer = time.time() + 5.0
+            url = f"http://127.0.0.1:{port}/?idx={idx}"
+
+            popup_lines = [
+                f"Vehicle: {v.year} {v.model} (Stock #{v.stock}, Row {v.row})",
+                "",
+                "Web server started! View gallery at:",
+                url,
+                "",
+                "Press any key to close (closing tab also stops server)"
+            ]
+            show_popup_dialog(stdscr, "Web Server Started", popup_lines, check_server_running=is_image_server_running)
+            stop_image_server()
+            status_msg = f"✓ Image server stopped for {v.year} {v.model}"
+            status_timer = time.time() + 2.0
         elif ch in (ord('d'), ord('D')):
             show_message(stdscr, "Downloading Images", "Downloading photos... Please wait...", status_type="info", wait_key=False)
             download_images(vehicles)

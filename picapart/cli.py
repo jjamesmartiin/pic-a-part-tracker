@@ -83,6 +83,67 @@ def show_message(stdscr, title: str, message: str, status_type: str = "info", wa
         stdscr.getch()
 
 
+def show_popup_dialog(stdscr, title: str, lines: List[str], check_server_running=None) -> None:
+    if stdscr is None or not sys.stdin.isatty():
+        print(f"=== {title} ===")
+        for l in lines:
+            print(l)
+        return
+
+    set_cursor(0)
+    stdscr.nodelay(True)
+
+    max_y, max_x = stdscr.getmaxyx()
+
+    max_line_len = max(len(l) for l in lines) if lines else 0
+    box_w = max(64, min(max_x - 2, max_line_len + 6))
+    box_h = len(lines) + 2
+
+    start_y = max(0, (max_y - box_h) // 2)
+    start_x = max(0, (max_x - box_w) // 2)
+
+    border_attr = curses.color_pair(1) | curses.A_BOLD if curses.has_colors() else curses.A_BOLD
+
+    title_str = f" {title} "
+    dash_len = max(0, box_w - 2 - len(title_str))
+    left_dash = dash_len // 2
+    right_dash = dash_len - left_dash
+    top_line = "┌" + ("─" * left_dash) + title_str + ("─" * right_dash) + "┐"
+    safe_addstr(stdscr, start_y, start_x, top_line[:box_w], border_attr)
+
+    for i, line_text in enumerate(lines):
+        y = start_y + 1 + i
+        content_space = box_w - 2
+        padded_line = f" {line_text}".ljust(content_space)[:content_space]
+        
+        safe_addstr(stdscr, y, start_x, "│", border_attr)
+        
+        if "http://" in line_text or "https://" in line_text:
+            url_attr = (curses.color_pair(3) | curses.A_BOLD) if curses.has_colors() else curses.A_UNDERLINE
+            safe_addstr(stdscr, y, start_x + 1, padded_line, url_attr)
+        else:
+            safe_addstr(stdscr, y, start_x + 1, padded_line, 0)
+
+        safe_addstr(stdscr, y, start_x + box_w - 1, "│", border_attr)
+
+    bottom_line = "└" + ("─" * max(0, box_w - 2)) + "┘"
+    safe_addstr(stdscr, start_y + len(lines) + 1, start_x, bottom_line[:box_w], border_attr)
+
+    stdscr.refresh()
+
+    try:
+        while True:
+            ch = stdscr.getch()
+            if ch != -1:
+                break
+            if check_server_running and not check_server_running():
+                time.sleep(0.3)
+                break
+            time.sleep(0.05)
+    finally:
+        stdscr.nodelay(False)
+
+
 def prompt_text(stdscr, prompt_label: str, default: str = "") -> Optional[str]:
     if stdscr is None or not sys.stdin.isatty():
         try:
