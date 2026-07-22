@@ -73,6 +73,15 @@ def test_edit_alert(mock_alerts_file):
     assert reloaded[0].years == "2010"
 
 
+def test_alert_label_includes_begin_date(mock_alerts_file):
+    alert = add_alert(makes="Ford", models="MUSTANG", years="2015", begin_date="2026-07-01")
+    assert "since 2026-07-01" in alert.label
+
+    alerts = load_alerts()
+    assert "since 2026-07-01" in alerts[0].label
+
+
+
 
 def test_check_alert_finds_new_vehicles(mock_alerts_file):
     alert = add_alert(makes="Honda", models="ACCORD")

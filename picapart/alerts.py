@@ -16,6 +16,21 @@ import uuid
 ALERTS_FILE = os.path.expanduser("~/.picapart_alerts")
 
 
+def _default_alert_name(makes: str, models: str, years: str, begin_date: str, part_name: str) -> str:
+    parts = []
+    if makes:
+        parts.append(makes)
+    if models:
+        parts.append(models)
+    if years:
+        parts.append(f"({years})")
+    if begin_date:
+        parts.append(f"since {begin_date}")
+    if part_name:
+        parts.append(f"part: {part_name}")
+    return " ".join(parts) if parts else "Vehicle Search Alert"
+
+
 @dataclass
 class Alert:
     id: str
@@ -33,21 +48,12 @@ class Alert:
     @property
     def label(self) -> str:
         status = "● ON" if self.enabled else "○ OFF"
-        parts = []
-        if self.makes:
-            parts.append(self.makes)
-        if self.models:
-            parts.append(self.models)
-        if self.years:
-            parts.append(f"({self.years})")
-        if self.begin_date:
-            parts.append(f"since {self.begin_date}")
-        if self.part_name:
-            parts.append(f"part: {self.part_name}")
-        search_desc = " ".join(parts) if parts else "All vehicles"
+        name_str = self.name or _default_alert_name(self.makes, self.models, self.years, self.begin_date, self.part_name)
+        if self.begin_date and f"since {self.begin_date}" not in name_str and "since" not in name_str:
+            name_str = f"{name_str} since {self.begin_date}"
         
         last_str = time.strftime("%Y-%m-%d %H:%M", time.localtime(self.last_checked)) if self.last_checked else "Never"
-        return f"[{status}] {self.name or search_desc} (Last checked: {last_str})"
+        return f"[{status}] {name_str} (Last checked: {last_str})"
 
 
 def load_alerts() -> list[Alert]:
@@ -78,14 +84,7 @@ def add_alert(
     alert_id = f"alert_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}"
     
     if not name:
-        parts = []
-        if makes:
-            parts.append(makes)
-        if models:
-            parts.append(models)
-        if years:
-            parts.append(f"({years})")
-        name = " ".join(parts) if parts else "Vehicle Search Alert"
+        name = _default_alert_name(makes, models, years, begin_date, part_name)
 
     alert = Alert(
         id=alert_id,
@@ -132,16 +131,7 @@ def edit_alert(
         alert.begin_date = begin_date
         alert.part_name = part_name
         
-        if not name:
-            parts = []
-            if makes:
-                parts.append(makes)
-            if models:
-                parts.append(models)
-            if years:
-                parts.append(f"({years})")
-            name = " ".join(parts) if parts else "Vehicle Search Alert"
-        alert.name = name
+        alert.name = name or _default_alert_name(makes, models, years, begin_date, part_name)
 
         save_alerts(alerts)
         return alert
