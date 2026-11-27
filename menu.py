@@ -671,12 +671,14 @@ def main_curses(stdscr):
                 continue
             model_name = models_list[model_idx]
 
-            show_message(stdscr, "Loading", f"Loading available years for {make_name} {model_name}...", status_type="info", wait_key=False)
-            years = get_available_years(client, make_name, model_name)
-            if years:
-                years = pick_years(years, stdscr=stdscr)
-                if years is None:
-                    continue
+            years_str = prompt_text(
+                stdscr,
+                "Year range (e.g. 2016-2026, blank = all years)",
+                default="",
+            )
+            if years_str is None:
+                continue
+            wanted = parse_years(years_str)
 
             begin_date = pick_time_frame(stdscr=stdscr)
             if begin_date is None:
@@ -684,18 +686,8 @@ def main_curses(stdscr):
 
             show_message(stdscr, "Searching", f"Searching {make_name} {model_name}... Please wait...", status_type="info", wait_key=False)
 
-            all_vehicles = []
-            if years:
-                for y in years:
-                    q = SearchQuery(makes=make_name, models=model_name, years=str(y), begin_date=begin_date)
-                    r = tracker.search(q)
-                    all_vehicles.extend(r.vehicles)
-            else:
-                q = SearchQuery(makes=make_name, models=model_name, begin_date=begin_date)
-                r = tracker.search(q)
-                all_vehicles.extend(r.vehicles)
-
-            years_str = ",".join(str(y) for y in years) if years else ""
+            r = tracker.search(SearchQuery(makes=make_name, models=model_name, begin_date=begin_date))
+            all_vehicles = [v for v in r.vehicles if not wanted or year_of(v) in wanted]
             add_entry(
                 makes=make_name,
                 models=model_name,
