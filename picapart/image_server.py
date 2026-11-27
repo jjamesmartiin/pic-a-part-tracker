@@ -3,9 +3,31 @@ import json
 import threading
 import time
 import webbrowser
+from pathlib import Path
 from typing import List, Optional
 
-from .client import Vehicle
+from .client import Vehicle, PHOTO_VIEWS, photo_urls
+
+# Downloaded yard photos live here; the gallery serves them from disk when present.
+PHOTOS_DIR = Path("photos")
+
+
+def count_photos() -> int:
+    return len(list(PHOTOS_DIR.glob("*.jpg"))) if PHOTOS_DIR.is_dir() else 0
+
+
+def clear_photos() -> int:
+    """Delete downloaded photos. Returns how many files were removed."""
+    if not PHOTOS_DIR.is_dir():
+        return 0
+    removed = 0
+    for path in PHOTOS_DIR.glob("*.jpg"):
+        try:
+            path.unlink()
+            removed += 1
+        except OSError:
+            continue
+    return removed
 
 
 class ImageServerHandler(http.server.BaseHTTPRequestHandler):
@@ -34,6 +56,21 @@ class ImageServerHandler(http.server.BaseHTTPRequestHandler):
                 self.wfile.write(b'BYE')
                 if self.server_instance:
                     threading.Thread(target=self.server_instance.stop, daemon=True).start()
+                return
+
+            if self.path.startswith('/photo/'):
+                name = self.path[len('/photo/'):].split('?')[0]
+                data = self.server_instance.read_photo(name) if self.server_instance else None
+                if data is None:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header('Content-Type', 'image/jpeg')
+                self.send_header('Content-Length', str(len(data)))
+                self.send_header('Cache-Control', 'no-cache')
+                self.end_headers()
+                self.wfile.write(data)
                 return
 
             if self.path == '/' or self.path.startswith('/?'):
@@ -88,6 +125,16 @@ class ImageServer:
     def record_heartbeat(self):
         self.last_heartbeat = time.time()
 
+    def read_photo(self, name: str) -> Optional[bytes]:
+        """Read a downloaded photo by bare filename, or None if unavailable/unsafe."""
+        if not name or name in (".", "..") or "/" in name or "\\" in name or ".." in name:
+            return None
+        path = PHOTOS_DIR / name
+        try:
+            return path.read_bytes() if path.is_file() else None
+        except OSError:
+            return None
+
     def start(self) -> int:
         handler = type("ConfiguredHandler", (ImageServerHandler,), {"server_instance": self})
         # Use ThreadingHTTPServer for concurrent, non-blocking requests
@@ -133,19 +180,20 @@ class ImageServer:
         active_idx = max(0, min(active_idx, len(self.vehicles) - 1))
         v = self.vehicles[active_idx]
 
-        views = [("Back View", "back"), ("Left View", "left"), ("Right View", "right")]
-
         image_cards_html = ""
-        for title, view in views:
-            url = f"https://nvpap.com/photos/{v.stock}_{view}.JPG"
+        for view, url in zip(PHOTO_VIEWS, photo_urls(v)):
+            title = f"{view.capitalize()} View"
+            local = PHOTOS_DIR / f"{v.stock}_{view}.jpg"
+            # Prefer the downloaded copy so the gallery needs no network access.
+            src = f"/photo/{local.name}" if local.is_file() else url
             image_cards_html += f"""
             <div class="card">
                 <div class="card-header">
                     <span class="view-tag">{title}</span>
-                    <a href="{url}" target="_blank" class="external-link" title="Open image in new tab">↗ Open Full Res</a>
+                    <a href="{src}" target="_blank" class="external-link" title="Open image in new tab">↗ Open Full Res</a>
                 </div>
                 <div class="img-container">
-                    <img src="{url}" alt="{v.year} {v.model} {title}" loading="lazy" onerror="this.onerror=null; this.parentElement.innerHTML='<div class=\\'no-img\\'>📷 Photo not available ({view})</div>';" />
+                    <img src="{src}" alt="{v.year} {v.model} {title}" loading="lazy" onerror="this.onerror=null; this.parentElement.innerHTML='<div class=\\'no-img\\'>📷 Photo not available ({view})</div>';" />
                 </div>
             </div>
             """

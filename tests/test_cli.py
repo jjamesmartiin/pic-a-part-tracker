@@ -63,3 +63,65 @@ def test_run_test_suite_curses_restoration(mocker):
     mock_stdscr.refresh.assert_called()
 
 
+def test_sort_vehicles_key():
+    from menu import _sort_vehicles_key
+    from picapart.client import Vehicle
+
+    v1 = Vehicle(year=2005, model="Camry", row="12", store="Vegas", color="Blue", stock="100", vin="VIN1", set_date="05/10/2026")
+    v2 = Vehicle(year=2010, model="Accord", row="5", store="Henderson", color="Red", stock="50", vin="VIN2", set_date="01/20/2026")
+
+    # Year
+    assert _sort_vehicles_key(v1, "Year") < _sort_vehicles_key(v2, "Year")
+    # Model
+    assert _sort_vehicles_key(v2, "Model") < _sort_vehicles_key(v1, "Model")
+    # Row (numeric comparison: 5 < 12)
+    assert _sort_vehicles_key(v2, "Row") < _sort_vehicles_key(v1, "Row")
+    # Set Date (01/20/2026 < 05/10/2026)
+    assert _sort_vehicles_key(v2, "Set Date") < _sort_vehicles_key(v1, "Set Date")
+
+
+def test_show_results_table_sort(mocker):
+    from menu import show_results_table
+    from picapart.client import Vehicle
+
+    mocker.patch("curses.has_colors", return_value=False)
+    mocker.patch("curses.color_pair", return_value=0)
+
+    v1 = Vehicle(year=2005, model="Camry", row="12", store="Vegas", color="Blue", stock="100", vin="VIN1", set_date="05/10/2026")
+    v2 = Vehicle(year=2010, model="Accord", row="5", store="Henderson", color="Red", stock="50", vin="VIN2", set_date="01/20/2026")
+    vehicles = [v1, v2]
+
+    mock_stdscr = mocker.MagicMock()
+    mock_stdscr.getmaxyx.return_value = (24, 80)
+    mock_stdscr.getch.side_effect = [ord('s'), ord('q')]
+    mocker.patch("menu.pick", return_value=1) # "Model"
+
+    show_results_table(mock_stdscr, vehicles)
+
+    # Accord should come before Camry after sorting by Model (asc)
+    assert vehicles[0].model == "Accord"
+    assert vehicles[1].model == "Camry"
+
+
+def test_show_results_table_save_capital_s(mocker, tmp_path):
+    from menu import show_results_table
+    from picapart.client import Vehicle
+
+    mocker.patch("curses.has_colors", return_value=False)
+    mocker.patch("curses.color_pair", return_value=0)
+
+    v = Vehicle(year=2005, model="Camry", row="12", store="Vegas", color="Blue", stock="100", vin="VIN1", set_date="05/10/2026")
+    vehicles = [v]
+
+    mock_stdscr = mocker.MagicMock()
+    mock_stdscr.getmaxyx.return_value = (24, 80)
+    mock_stdscr.getch.side_effect = [ord('S'), ord('q')]
+
+    results_file = tmp_path / "results.jsonl"
+    mocker.patch("builtins.open", mocker.mock_open())
+
+    show_results_table(mock_stdscr, vehicles)
+
+
+
+

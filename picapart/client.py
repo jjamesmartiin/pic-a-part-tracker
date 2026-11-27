@@ -31,6 +31,14 @@ class Vehicle:
     images: list[str] = field(default_factory=list)
 
 
+PHOTO_VIEWS = ("back", "left", "right")
+
+
+def photo_urls(vehicle: Vehicle) -> list[str]:
+    """Yard photo URLs for a vehicle, in PHOTO_VIEWS order."""
+    return [f"https://nvpap.com/photos/{vehicle.stock}_{view}.JPG" for view in PHOTO_VIEWS]
+
+
 @dataclass
 class PartOption:
     description: str

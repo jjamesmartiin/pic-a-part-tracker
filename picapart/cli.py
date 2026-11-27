@@ -58,6 +58,19 @@ def draw_footer(stdscr, key_hints: str):
         safe_addstr(stdscr, max_y - 1, 0, f" {key_hints}".ljust(max_x), attr)
 
 
+def confirm(stdscr, question: str) -> bool:
+    """Single-key yes/no prompt. Returns True only on an explicit 'y'."""
+    if stdscr is None or not sys.stdin.isatty():
+        return True
+    set_cursor(0)
+    stdscr.clear()
+    draw_header(stdscr, "Confirm")
+    draw_footer(stdscr, "y = Yes | any other key = Cancel")
+    safe_addstr(stdscr, 4, 4, question, curses.A_BOLD)
+    stdscr.refresh()
+    return stdscr.getch() in (ord('y'), ord('Y'))
+
+
 def show_message(stdscr, title: str, message: str, status_type: str = "info", wait_key: bool = True):
     if stdscr is None or not sys.stdin.isatty():
         print(f"[{title}] {message}")

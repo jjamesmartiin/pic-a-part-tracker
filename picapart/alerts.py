@@ -16,6 +16,29 @@ import uuid
 ALERTS_FILE = os.path.expanduser("~/.picapart_alerts")
 
 
+def parse_years(spec: str) -> set[int]:
+    """Parse a year spec into a set of years.
+
+    Accepts "2016-2026", "2016,2018", and mixes like "2016-2018,2022".
+    Empty or unparseable input yields an empty set, meaning "all years".
+    """
+    years: set[int] = set()
+    for part in spec.replace(" ", "").split(","):
+        if not part:
+            continue
+        low, _, high = part.partition("-")
+        if low.isdigit() and high.isdigit():
+            years.update(range(int(low), int(high) + 1))
+        elif low.isdigit():
+            years.add(int(low))
+    return years
+
+
+def year_of(vehicle: Vehicle) -> Optional[int]:
+    text = str(vehicle.year).strip()
+    return int(text) if text.isdigit() else None
+
+
 def _default_alert_name(makes: str, models: str, years: str, begin_date: str, part_name: str) -> str:
     parts = []
     if makes:
@@ -159,21 +182,15 @@ def check_alert(
     if not alert.enabled:
         return [], SearchResult(query=SearchQuery())
 
-    years_list = [int(y) for y in alert.years.split(",") if y.strip().isdigit()] if alert.years else []
-
-    all_vehicles: list[Vehicle] = []
-    if years_list:
-        for y in years_list:
-            q = SearchQuery(makes=alert.makes, models=alert.models, years=str(y), begin_date=alert.begin_date)
-            res = tracker.search(q)
-            all_vehicles.extend(res.vehicles)
-    else:
-        q = SearchQuery(makes=alert.makes, models=alert.models, begin_date=alert.begin_date)
-        res = tracker.search(q)
-        all_vehicles.extend(res.vehicles)
-
     query = SearchQuery(makes=alert.makes, models=alert.models, years=alert.years, begin_date=alert.begin_date)
-    result = SearchResult(query=query, vehicles=all_vehicles)
+    # One request for all years, then filter locally: the API's `years` parameter
+    # takes a single year and returns nothing for a range like "2016-2026".
+    res = tracker.search(
+        SearchQuery(makes=alert.makes, models=alert.models, begin_date=alert.begin_date)
+    )
+    wanted = parse_years(alert.years)
+    all_vehicles = [v for v in res.vehicles if not wanted or year_of(v) in wanted]
+    result = SearchResult(query=query, vehicles=all_vehicles, timestamp=res.timestamp)
 
     seen = set(alert.seen_vins)
     new_vehicles = [v for v in all_vehicles if v.vin not in seen and v.stock not in seen]

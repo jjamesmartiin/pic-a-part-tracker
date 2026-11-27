@@ -15,6 +15,9 @@ from picapart import (
     SearchQuery,
     StdoutNotifier,
     DesktopNotifier,
+    EmailNotifier,
+    MultiNotifier,
+    photo_urls,
     add_alert,
     edit_alert,
     load_alerts,
@@ -22,9 +25,14 @@ from picapart import (
     toggle_alert,
     check_alert,
     check_all_alerts,
+    parse_years,
+    year_of,
     start_image_server,
     stop_image_server,
     is_image_server_running,
+    PHOTOS_DIR,
+    count_photos,
+    clear_photos,
 )
 from picapart.cli import (
     _init_colors,
@@ -33,6 +41,7 @@ from picapart.cli import (
     draw_header,
     draw_footer,
     show_message,
+    confirm,
     show_popup_dialog,
     prompt_text,
     pick,
@@ -51,43 +60,67 @@ def get_available_years(client, make_name: str, model_name: str):
         return []
 
 
-def open_images(vehicles):
-    if not vehicles:
-        return
-    seen = set()
-    urls = []
-    for v in vehicles:
-        stock = v.stock
-        if stock in seen:
-            continue
-        seen.add(stock)
-        for view in ("back", "left", "right"):
-            urls.append(f"https://nvpap.com/photos/{stock}_{view}.JPG")
-    if urls:
-        subprocess.run(["xdg-open", urls[0]] + urls[1:], stderr=subprocess.DEVNULL)
-
-
-def download_images(vehicles, out_dir: str = "photos"):
-    if not vehicles:
-        return
+def download_images(vehicles, out_dir: str | Path = PHOTOS_DIR) -> int:
+    """Fetch yard photos for each vehicle. Returns how many files are available."""
     import requests
+
+    if not vehicles:
+        return 0
     dest = Path(out_dir)
     dest.mkdir(exist_ok=True)
-    seen = set()
+    saved = 0
     for v in vehicles:
-        stock = v.stock
-        if stock in seen:
-            continue
-        seen.add(stock)
-        for view in ("back", "left", "right"):
-            url = f"https://nvpap.com/photos/{stock}_{view}.JPG"
-            try:
-                r = requests.get(url, timeout=10)
-                if r.status_code == 200:
-                    path = dest / f"{stock}_{view}.jpg"
-                    path.write_bytes(r.content)
-            except Exception:
-                pass
+        for url in photo_urls(v):
+            path = dest / f"{Path(url).stem}.jpg"
+            if not path.is_file():
+                try:
+                    r = requests.get(url, timeout=10)
+                except Exception:
+                    continue
+                if r.status_code != 200:
+                    continue
+                path.write_bytes(r.content)
+            saved += 1
+    return saved
+
+
+SORT_COLUMNS = ["Year", "Model", "Row", "Store", "Color", "Stock#", "Set Date", "VIN"]
+
+
+def _build_notifier():
+    """Desktop notifications, plus email when PICAPART_SMTP_HOST/PICAPART_EMAIL_TO are set."""
+    chain = [DesktopNotifier()]
+    email = EmailNotifier.from_env()
+    if email:
+        chain.append(email)
+    return MultiNotifier(chain) if len(chain) > 1 else chain[0]
+
+
+
+def _sort_vehicles_key(v, col: str):
+    if col == "Year":
+        return (v.year or 0, "")
+    elif col == "Model":
+        return (v.model or "").lower()
+    elif col == "Row":
+        r = str(v.row or "")
+        return (0, int(r)) if r.isdigit() else (1, r.lower())
+    elif col == "Store":
+        return (v.store or "").lower()
+    elif col == "Color":
+        return (v.color or "").lower()
+    elif col == "Stock#":
+        s = str(v.stock or "")
+        return (0, int(s)) if s.isdigit() else (1, s.lower())
+    elif col == "Set Date":
+        d = str(v.set_date or "")
+        parts = d.split("/")
+        if len(parts) == 3 and all(p.isdigit() for p in parts):
+            return (0, int(parts[2]), int(parts[0]), int(parts[1]))
+        return (1, d.lower())
+    elif col == "VIN":
+        return (v.vin or "").lower()
+    return ""
 
 
 def show_results_table(stdscr, vehicles: list, subtitle: str = "", query_info: dict | None = None):
@@ -100,6 +133,8 @@ def show_results_table(stdscr, vehicles: list, subtitle: str = "", query_info: d
     idx = 0
     status_msg = ""
     status_timer = 0.0
+    current_sort_col = None
+    sort_asc = True
 
     while True:
         stdscr.clear()
@@ -110,11 +145,16 @@ def show_results_table(stdscr, vehicles: list, subtitle: str = "", query_info: d
             header_sub = f"{header_sub}  |  {status_msg}"
 
         draw_header(stdscr, "Search Results", header_sub)
-        draw_footer(stdscr, "↑/↓ Move | [s] Save JSONL | [a] Create Alert | [o] Open Photos | [d] Download Images | Esc/q Back")
+        draw_footer(stdscr, "↑/↓ Move | [s] Sort | [S/Ctrl+S] Save JSONL | [a] Create Alert | [o] Open Photos | [d] Download Images | [x] Clear Photos | Esc/q Back")
 
         start_row = 3
         col_format = "{:<6} {:<14} {:<6} {:<15} {:<10} {:<10} {:<12} {:<18}"
-        tbl_header = col_format.format("Year", "Model", "Row", "Store", "Color", "Stock#", "Set Date", "VIN")
+        headers = ["Year", "Model", "Row", "Store", "Color", "Stock#", "Set Date", "VIN"]
+        if current_sort_col:
+            indicator = " ▲" if sort_asc else " ▼"
+            headers = [f"{h}{indicator}" if h == current_sort_col else h for h in headers]
+
+        tbl_header = col_format.format(*headers)
 
         attr = curses.A_BOLD | (curses.color_pair(1) if curses.has_colors() else curses.A_REVERSE)
         safe_addstr(stdscr, start_row, 2, tbl_header.ljust(max_x - 4), attr)
@@ -163,7 +203,20 @@ def show_results_table(stdscr, vehicles: list, subtitle: str = "", query_info: d
             idx = max(0, idx - visible_rows)
         elif ch in (curses.KEY_NPAGE, 4):
             idx = min(len(vehicles) - 1, idx + visible_rows)
-        elif ch in (ord('s'), ord('S')):
+        elif ch == ord('s'):
+            col_idx = pick(SORT_COLUMNS, prompt="Sort by column", default_idx=0, stdscr=stdscr, title="Sort Search Results")
+            if col_idx is not None:
+                selected_col = SORT_COLUMNS[col_idx]
+                if current_sort_col == selected_col:
+                    sort_asc = not sort_asc
+                else:
+                    current_sort_col = selected_col
+                    sort_asc = True
+                vehicles.sort(key=lambda v: _sort_vehicles_key(v, selected_col), reverse=not sort_asc)
+                direction_str = "asc" if sort_asc else "desc"
+                status_msg = f"✓ Sorted by {selected_col} ({direction_str})"
+                status_timer = time.time() + 3.0
+        elif ch in (ord('S'), 19):
             with open("results.jsonl", "a") as f:
                 for v in vehicles:
                     f.write(json.dumps({"year": v.year, "model": v.model, "stock": v.stock, "vin": v.vin, "store": v.store, "color": v.color}) + "\n")
@@ -185,6 +238,9 @@ def show_results_table(stdscr, vehicles: list, subtitle: str = "", query_info: d
             status_msg = f"✓ Created alert for {label}"
             status_timer = time.time() + 3.0
         elif ch in (ord('o'), ord('O')):
+            # Fetch the shown vehicle's photos first so the gallery can serve them locally.
+            show_message(stdscr, "Preparing Photos", "Downloading photos for this vehicle...", status_type="info", wait_key=False)
+            download_images([vehicles[idx]])
             port = start_image_server(vehicles, selected_idx=idx)
             v = vehicles[idx]
             url = f"http://127.0.0.1:{port}/?idx={idx}"
@@ -202,9 +258,23 @@ def show_results_table(stdscr, vehicles: list, subtitle: str = "", query_info: d
             status_timer = time.time() + 4.0
         elif ch in (ord('d'), ord('D')):
             show_message(stdscr, "Downloading Images", "Downloading photos... Please wait...", status_type="info", wait_key=False)
-            download_images(vehicles)
-            status_msg = "✓ Saved photos to photos/ directory"
+            saved = download_images(vehicles)
+            if saved:
+                status_msg = f"✓ {saved} photo(s) available in {PHOTOS_DIR}/"
+            else:
+                status_msg = "✗ No photos downloaded (check network)"
             status_timer = time.time() + 3.0
+        elif ch in (ord('x'), ord('X')):
+            cached = count_photos()
+            if not cached:
+                status_msg = "Photo cache already empty"
+                status_timer = time.time() + 3.0
+            elif confirm(stdscr, f"Delete {cached} cached photo(s) from {PHOTOS_DIR}/?"):
+                status_msg = f"✓ Cleared {clear_photos()} cached photo(s)"
+                status_timer = time.time() + 3.0
+            else:
+                status_msg = "Photo cache left alone"
+                status_timer = time.time() + 3.0
         elif ch in (27, ord('q'), ord('Q'), 10, 13, curses.KEY_ENTER):
             stop_image_server()
             break
@@ -396,15 +466,23 @@ def show_alerts_manager(stdscr, tracker, client):
 
                 years = get_available_years(client, make_name, model_name)
                 if years:
-                    years = pick_years(years, stdscr=stdscr, selected_years=curr_alert.years)
-                    if years is None:
+                    picked = pick_years(years, stdscr=stdscr, selected_years=curr_alert.years)
+                    if picked is None:
+                        continue
+                    years_str = ",".join(str(y) for y in picked)
+                else:
+                    years_str = prompt_text(
+                        stdscr,
+                        "Year range (e.g. 2016-2026, blank = all years)",
+                        default=curr_alert.years,
+                    )
+                    if years_str is None:
                         continue
 
                 begin_date = pick_time_frame(stdscr=stdscr, default_begin_date=curr_alert.begin_date)
                 if begin_date is None:
                     continue
 
-                years_str = ",".join(str(y) for y in years) if years else ""
                 updated_alert = edit_alert(idx, makes=make_name, models=model_name, years=years_str, begin_date=begin_date)
                 if updated_alert:
                     status_msg = f"✓ Updated Alert '{updated_alert.name}'"
@@ -425,7 +503,7 @@ def show_alerts_manager(stdscr, tracker, client):
         elif ch in (ord('c'), ord('C')):
             if alerts:
                 show_message(stdscr, "Checking Alerts", "Checking all alerts for new vehicle arrivals...", status_type="info", wait_key=False)
-                notifier = DesktopNotifier()
+                notifier = _build_notifier()
                 try:
                     results = check_all_alerts(tracker, notifier)
                     total_new = sum(len(v) for v in results.values())
@@ -437,7 +515,7 @@ def show_alerts_manager(stdscr, tracker, client):
             if alerts:
                 alert = alerts[idx]
                 show_message(stdscr, "Checking Alert", f"Running check for '{alert.name}'...", status_type="info", wait_key=False)
-                notifier = DesktopNotifier()
+                notifier = _build_notifier()
                 try:
                     new_vehicles, full_result = check_alert(alert, tracker, notifier)
                     show_results_table(
@@ -466,17 +544,25 @@ def show_alerts_manager(stdscr, tracker, client):
 
             years = get_available_years(client, make_name, model_name)
             if years:
-                years = pick_years(years, stdscr=stdscr)
-                if years is None:
+                picked = pick_years(years, stdscr=stdscr)
+                if picked is None:
+                    continue
+                years_str = ",".join(str(y) for y in picked)
+            else:
+                years_str = prompt_text(
+                    stdscr,
+                    "Year range (e.g. 2016-2026, blank = all years)",
+                    default="",
+                )
+                if years_str is None:
                     continue
 
             begin_date = pick_time_frame(stdscr=stdscr)
             if begin_date is None:
                 continue
 
-            years_str = ",".join(str(y) for y in years) if years else ""
             alert = add_alert(makes=make_name, models=model_name, years=years_str, begin_date=begin_date)
-            status_msg = f"✓ Created Alert for {make_name} {model_name}"
+            status_msg = f"✓ Created Alert for {make_name} {model_name} {years_str}".strip()
             status_timer = time.time() + 3.0
         elif ch in (27, ord('q'), ord('Q')):
             break
@@ -558,20 +644,12 @@ def main_curses(stdscr):
             model_name = entry.models
             year_str = entry.years
             begin_date = entry.begin_date
-            years = [int(y) for y in year_str.split(",") if y.strip().isdigit()] if year_str else []
 
             show_message(stdscr, "Searching", f"Searching {make_name} {model_name}... Please wait...", status_type="info", wait_key=False)
 
-            all_vehicles = []
-            if years:
-                for y in years:
-                    q = SearchQuery(makes=make_name, models=model_name, years=str(y), begin_date=begin_date)
-                    r = tracker.search(q)
-                    all_vehicles.extend(r.vehicles)
-            else:
-                q = SearchQuery(makes=make_name, models=model_name, begin_date=begin_date)
-                r = tracker.search(q)
-                all_vehicles.extend(r.vehicles)
+            r = tracker.search(SearchQuery(makes=make_name, models=model_name, begin_date=begin_date))
+            wanted = parse_years(year_str)
+            all_vehicles = [v for v in r.vehicles if not wanted or year_of(v) in wanted]
 
             show_results_table(
                 stdscr,

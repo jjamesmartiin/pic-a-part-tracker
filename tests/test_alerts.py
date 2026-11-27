@@ -122,3 +122,35 @@ def test_check_all_alerts(mock_alerts_file):
     assert len(results) == 2
     total_found = sum(len(v) for v in results.values())
     assert total_found == 2
+
+
+def test_parse_years_range_comma_and_mixed():
+    from picapart.alerts import parse_years
+
+    assert parse_years("2016-2026") == set(range(2016, 2027))
+    assert parse_years("2016,2018") == {2016, 2018}
+    assert parse_years("2016-2018,2022") == {2016, 2017, 2018, 2022}
+    assert parse_years(" 2016 - 2018 ") == {2016, 2017, 2018}
+    assert parse_years("") == set()
+    assert parse_years("all") == set()
+    assert parse_years("2020-2018") == set()
+
+
+def test_check_alert_filters_by_year_range(mock_alerts_file):
+    from picapart.alerts import parse_years  # noqa: F401
+
+    vehicles = [
+        Vehicle(year="2015", model="MX-5 MIATA", row="1", store="Las Vegas", color="RED", stock="A1", vin="V1", set_date=""),
+        Vehicle(year="2018", model="MX-5 MIATA", row="2", store="Las Vegas", color="BLUE", stock="A2", vin="V2", set_date=""),
+        Vehicle(year="2021", model="MX-5 MIATA", row="3", store="Las Vegas", color="WHITE", stock="A3", vin="V3", set_date=""),
+    ]
+    tracker = MagicMock(spec=Tracker)
+    tracker.search.return_value = SearchResult(query=SearchQuery(), vehicles=vehicles)
+
+    alert = add_alert(makes="Mazda", models="MAZDA MX-5 MIATA", years="2016-2026")
+    new_vehicles, result = check_alert(alert, tracker)
+
+    assert [v.stock for v in new_vehicles] == ["A2", "A3"]
+    assert [v.stock for v in result.vehicles] == ["A2", "A3"]
+    # single unfiltered request, not one request per year
+    assert tracker.search.call_count == 1
